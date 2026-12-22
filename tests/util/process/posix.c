@@ -26,6 +26,18 @@ static void set_timer(int usec)
 	cl_must_pass(setitimer(ITIMER_REAL, &timer, NULL));
 }
 
+static int count_descriptors(void)
+{
+	int fd, count = 0;
+
+	for (fd = 0; fd < 256; fd++) {
+		if (fcntl(fd, F_GETFD) >= 0)
+			count++;
+	}
+
+	return count;
+}
+
 #endif
 
 void test_process_posix__initialize(void)
@@ -133,5 +145,67 @@ void test_process_posix__interrupted_write(void)
 	git_process_close(process);
 	git_process_free(process);
 	git__free(data);
+#endif
+}
+
+void test_process_posix__failed_start_does_not_reap_other_children(void)
+{
+#ifdef GIT_WIN32
+	cl_skip();
+#else
+	const char *args[] = { "true" };
+	git_process *process;
+	git_process_options opts = GIT_PROCESS_OPTIONS_INIT;
+	siginfo_t info;
+	pid_t other;
+	int state;
+
+	cl_must_pass(other = fork());
+
+	if (!other)
+		_exit(42);
+
+	/* Wait until the other child has exited, but do not reap it. */
+	cl_must_pass(waitid(P_PID, other, &info, WEXITED | WNOWAIT));
+
+	/* Fail after forking, when changing directory in the child. */
+	opts.cwd = "/a/b/z/y/not_found";
+
+	cl_git_pass(git_process_new(&process, args, ARRAY_SIZE(args), NULL, 0, &opts));
+	cl_git_fail(git_process_start(process));
+	git_process_free(process);
+
+	cl_assert_equal_i(other, waitpid(other, &state, 0));
+	cl_assert(WIFEXITED(state));
+	cl_assert_equal_i(42, WEXITSTATUS(state));
+#endif
+}
+
+void test_process_posix__does_not_leak_descriptors(void)
+{
+#ifdef GIT_WIN32
+	cl_skip();
+#else
+	const char *args[] = { "true" };
+	git_process *process;
+	git_process_options opts = GIT_PROCESS_OPTIONS_INIT;
+	int before, after, i;
+
+	opts.capture_in = 1;
+	opts.capture_out = 1;
+	opts.capture_err = 1;
+
+	before = count_descriptors();
+
+	for (i = 0; i < 5; i++) {
+		cl_git_pass(git_process_new(&process, args, ARRAY_SIZE(args), NULL, 0, &opts));
+		cl_git_pass(git_process_start(process));
+		cl_git_pass(git_process_wait(NULL, process));
+		git_process_close(process);
+		git_process_free(process);
+	}
+
+	after = count_descriptors();
+	cl_assert_equal_i(before, after);
 #endif
 }
