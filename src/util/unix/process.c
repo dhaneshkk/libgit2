@@ -226,7 +226,10 @@ static int try_read_status(size_t *out, int fd, void *buf, size_t len)
 	while (ret && read_len < len) {
 		ret = read(fd, buf + read_len, len - read_len);
 
-		if (ret < 0 && errno != EAGAIN && errno != EINTR) {
+		if (ret < 0) {
+			if (errno == EAGAIN || errno == EINTR)
+				continue;
+
 			git_error_set(GIT_ERROR_OS, "could not read child status");
 			return -1;
 		}
@@ -288,6 +291,9 @@ static bool try_write_status(int fd, const void *buf, size_t len)
 	for (write_len = 0; write_len < len; ) {
 		ret = write(fd, buf + write_len, len - write_len);
 
+		if (ret < 0 && errno == EINTR)
+			continue;
+
 		if (ret <= 0)
 			break;
 
@@ -344,6 +350,17 @@ static int resolve_path(git_process *process)
 done:
 	git_str_dispose(&full_path);
 	return error;
+}
+
+static pid_t wait_for_child(pid_t pid, int *state)
+{
+	pid_t ret;
+
+	do {
+		ret = waitpid(pid, state, 0);
+	} while (ret < 0 && errno == EINTR);
+
+	return ret;
 }
 
 int git_process_start(git_process *process)
@@ -438,7 +455,7 @@ int git_process_start(git_process *process)
 		/* Try to read the status */
 		process->status = status[0];
 		if ((error = read_status(status[0])) < 0) {
-			waitpid(process->pid, &state, 0);
+			wait_for_child(process->pid, &state);
 			goto on_error;
 		}
 
@@ -474,7 +491,11 @@ static ssize_t process_read(int fd, void *buf, size_t count)
 	if (count > SSIZE_MAX)
 		count = SSIZE_MAX;
 
-	if ((ret = read(fd, buf, count)) < 0) {
+	do {
+		ret = read(fd, buf, count);
+	} while (ret < 0 && errno == EINTR);
+
+	if (ret < 0) {
 		git_error_set(GIT_ERROR_OS, "could not read from child process");
 		return -1;
 	}
@@ -593,7 +614,11 @@ ssize_t git_process_write(git_process *process, const void *buf, size_t count)
 	if (disable_signals(&saved_signal) < 0)
 		return -1;
 
-	if ((ret = write(process->child_in, buf, count)) < 0)
+	do {
+		ret = write(process->child_in, buf, count);
+	} while (ret < 0 && errno == EINTR);
+
+	if (ret < 0)
 		git_error_set(GIT_ERROR_OS, "could not write to child process");
 
 	if (restore_signals(&saved_signal) < 0)
@@ -656,7 +681,7 @@ int git_process_wait(git_process_result *result, git_process *process)
 		return -1;
 	}
 
-	if (waitpid(process->pid, &state, 0) < 0) {
+	if (wait_for_child(process->pid, &state) < 0) {
 		git_error_set(GIT_ERROR_OS, "could not wait for child");
 		return -1;
 	}
