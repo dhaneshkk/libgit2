@@ -73,7 +73,7 @@ int cmd_index_pack(int argc, char **argv)
 	if (read_stdin) {
 		fd = fileno(stdin);
 	} else if ((fd = p_open(filename, O_RDONLY)) < 0) {
-		ret = cli_error_git();
+		ret = cli_error_os();
 		goto done;
 	}
 
