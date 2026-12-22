@@ -175,8 +175,8 @@ dependencies, some recommended dependencies are used for performance
 or complete functionality.
 
 - Hash generation: Git uses SHA1DC (collision detecting SHA1) for
-  its default hash generation. SHA256 support is experimental, and
-  optimized support is provided by system libraries on macOS and
+  its default hash generation. SHA256 repositories are also supported;
+  optimized SHA256 is provided by system libraries on macOS and
   Windows, or by the HTTPS library on Unix systems when available.
 - Threading: is provided by the system libraries on Windows, and
   pthreads on Unix systems.
